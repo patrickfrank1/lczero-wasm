@@ -2,14 +2,12 @@
 // Runtime Web in a worker (onnx-worker.mjs).
 //
 // These tests need a model in ONNX format of the network which the engine is
-// built with. It is not part of the package; make it from the network of the
-// build directory with a native lc0:
+// built with. It is not part of the package; build-onnx.sh makes it:
 //
-//   build/native/lc0 leela2onnx --input=build/default-network.pb.gz \
-//     --output=build/default-network.onnx
+//   ./build-onnx.sh t1-256x10-distilled-swa-2432500
 //
-// or name another model of the same network in LC0_ONNX_MODEL. Without a
-// model, or without the package onnxruntime-web, the tests which need them
+// Another model of the same network can be named in LC0_ONNX_MODEL. Without
+// a model, or without the package onnxruntime-web, the tests which need them
 // are skipped.
 //
 // This file is part of Leela Chess Zero.
@@ -40,7 +38,7 @@ import {Lc0Engine} from '../engine.js';
 const TIMEOUT = 120_000;
 const MOVE = '[a-h][1-8][a-h][1-8][qrbn]?';
 const MODEL = process.env.LC0_ONNX_MODEL
-    ?? fileURLToPath(new URL('../build/default-network.onnx', import.meta.url));
+    ?? fileURLToPath(new URL('../build/onnx/t1-256x10-distilled-swa-2432500.onnx', import.meta.url));
 const WORKER = new URL('../onnx-worker.mjs', import.meta.url);
 
 // A loaded engine keeps the Node.js process alive, also after it has stopped,

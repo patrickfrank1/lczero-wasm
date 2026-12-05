@@ -75,7 +75,8 @@ Any network of the [lc0 network format](https://lczero.org/play/networks/bestnet
 can be loaded in its place. All of them are slow in WebAssembly, and the
 larger a network is, the slower the engine gets. The default network,
 `t1-512x15x8h-distilled-swa-3395000` and the Maia networks were tried in this
-engine; the others were not, they only use the same format.
+engine; the others were not, they only use the same format. "ONNX model" is
+the size of the model which the faster search described below needs.
 
 ### Networks for strong play
 
@@ -83,15 +84,15 @@ These are the [best networks of the Leela Chess Zero
 project](https://lczero.org/play/networks/bestnets/). "Made for" is what the
 lc0 website recommends them for; on the native engine, which is much faster.
 
-| Network | File size | Made for | Download |
-| --- | --- | --- | --- |
-| `t1-256x10-distilled-swa-2432500` | 37 MB | The smallest of the recommended networks. This is the embedded default. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz) |
-| `t1-512x15x8h-distilled-swa-3395000` | 150 MB | Stronger play on CPUs and GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/t1-512x15x8h-distilled-swa-3395000.pb.gz) |
-| `t3-512x15x16h-distill2-swa-03477500` | 155 MB | Stronger play on CPUs and GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/big-transformers/t3-512x15x16h-distill2-swa-03477500.pb.gz) |
-| `T82-768x15x24h-swa-7464000` | 170 MB | Stronger play, mostly on GPUs. | [storage.lczero.org](https://storage.lczero.org/files/768x15x24h-t82-swa-7464000.pb.gz) |
-| `BT3-768x15x24h-swa-2790000` | 191 MB | Stronger play, mostly on GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/BT3-768x15x24h-swa-2790000.pb.gz) |
-| `BT4-1024x15x32h-swa-6147500` | 336 MB | The strongest play, on large GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/big-transformers/BT4-1024x15x32h-swa-6147500.pb.gz) |
-| `BT4-1024x15x32h-swa-6147500-policytune-332` | 383 MB | The strongest play, on large GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz) |
+| Network | File size | ONNX model | Made for | Download |
+| --- | --- | --- | --- | --- |
+| `t1-256x10-distilled-swa-2432500` | 37 MB | 81 MB | The smallest of the recommended networks. This is the embedded default. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz) |
+| `t1-512x15x8h-distilled-swa-3395000` | 150 MB | 330 MB | Stronger play on CPUs and GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/t1-512x15x8h-distilled-swa-3395000.pb.gz) |
+| `t3-512x15x16h-distill2-swa-03477500` | 155 MB | 342 MB | Stronger play on CPUs and GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/big-transformers/t3-512x15x16h-distill2-swa-03477500.pb.gz) |
+| `T82-768x15x24h-swa-7464000` | 170 MB | 379 MB | Stronger play, mostly on GPUs. | [storage.lczero.org](https://storage.lczero.org/files/768x15x24h-t82-swa-7464000.pb.gz) |
+| `BT3-768x15x24h-swa-2790000` | 191 MB | 410 MB | Stronger play, mostly on GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/BT3-768x15x24h-swa-2790000.pb.gz) |
+| `BT4-1024x15x32h-swa-6147500` | 336 MB | 741 MB | The strongest play, on large GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/big-transformers/BT4-1024x15x32h-swa-6147500.pb.gz) |
+| `BT4-1024x15x32h-swa-6147500-policytune-332` | 383 MB | 741 MB | The strongest play, on large GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz) |
 
 ### Networks which play like humans
 
@@ -101,7 +102,8 @@ human-like mistakes, which makes them useful for training and for casual play.
 They were made by the [Maia Chess project](https://maiachess.com/) of the
 University of Toronto. They are about 1.3 MB each. The engine searches much
 faster with them than with the default network: on the machine where the
-default network reached two nodes per second, they reached about 350.
+default network reached two nodes per second, they reached about 350. Their
+models in ONNX format are 3 MB each.
 
 | Network | Rating | Download |
 | --- | --- | --- |
@@ -182,8 +184,47 @@ lc0 leela2onnx --input=t1-256x10-distilled-swa-2432500.pb.gz --output=default.on
 ```
 
 The model has to be made from the network which the engine uses: the one
-embedded in it, or one given as described above. The model of the embedded
-network is 81 MB, more than twice the network file.
+embedded in it, or one given as described above. The model is about twice
+the size of the network file, see the tables above.
+
+`build-onnx.sh` of this repository makes the models of all networks of these
+tables, or of the ones it names:
+
+```shell
+./build-onnx.sh
+./build-onnx.sh maia-1900 t1-512x15x8h-distilled-swa-3395000
+```
+
+It downloads a network which is not in `build/networks/` yet and writes the
+models to `build/onnx/<network>.onnx`. It needs a native lc0 binary for the
+conversion, `build/native/lc0` by default or the one named in `LC0` (see
+"Build" for how to make one). To make a single model by hand:
+
+```shell
+curl -fsSL -o maia-1900.pb.gz https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1900.pb.gz
+lc0 leela2onnx --input=maia-1900.pb.gz --output=maia-1900.onnx
+```
+
+All seventeen models were checked against the network code of lc0 on test
+positions; they give the same results.
+
+A network other than the embedded one is used with its model like this:
+
+```js
+new Worker("./lc0.js?network=" + encodeURIComponent(networkUrl) + "&onnx=" + encodeURIComponent(modelUrl));
+```
+
+```js
+const engine = await Lc0Engine.create({
+  networkUrl: "./maia-1900.pb.gz",
+  onnx: {modelUrl: "./maia-1900.onnx"},
+});
+```
+
+The engine still needs the network file: the model holds the computation,
+the network file tells the engine which kinds of policy, value and moves-left
+outputs the network has. A network loaded later with `engine.loadNetwork()`
+has to be the one which the model was made from.
 
 In the browser, append the URL of the model to the URL of the worker:
 
@@ -216,14 +257,15 @@ Runtime Web use the graphics card where the browser supports that; see the
 of ONNX Runtime Web. The authors could not measure how fast that is on a
 graphics card.
 
-On the command line, name the model with `--onnx`:
+On the command line, name the model with `--onnx`, together with the network
+file when it is not the embedded one:
 
 ```shell
 node cli.js --onnx=default.onnx
-lczero-wasm --onnx=default.onnx
+node cli.js --weights=maia-1900.pb.gz --onnx=maia-1900.onnx
 ```
 
-`require("lczero-wasm")` takes the same flag in `options.arguments`.
+`require("lczero-wasm")` takes the same flags in `options.arguments`.
 
 ## Node.js
 
@@ -281,11 +323,11 @@ slow, so the suite takes about ten seconds. The tests of `serve.js` need the
 files of the repository and are skipped in an installed package.
 
 The tests of the ONNX Runtime Web backend additionally need the package
-`onnxruntime-web` (`npm install`) and a model in ONNX format of the
-embedded network, e.g. made with a native lc0 as described above:
+`onnxruntime-web` (`npm install`) and a model in ONNX format of the embedded
+network:
 
 ```shell
-build/native/lc0 leela2onnx --input=build/default-network.pb.gz --output=build/default-network.onnx
+./build-onnx.sh t1-256x10-distilled-swa-2432500
 ```
 
 They are skipped when either is missing. Another model of the same network
@@ -373,6 +415,20 @@ The patches are:
    for WebAssembly. They do not affect the native engine.
 2. `0002-wasm-entry-point.patch`: the entry point of the WebAssembly build and
    the build options, see "How it works" below.
+3. `0003-onnx-web-backend.patch`: the `onnx-web` backend for the faster search
+   with ONNX Runtime Web, see "How it works" below.
+
+A native lc0 binary is needed to convert networks to models in ONNX format
+(see `build-onnx.sh`). It is built from the same source, with meson and
+ninja and the protocol buffer compiler `protoc`:
+
+```shell
+meson setup build/native build/lc0 -Dblas=true -Dsycl=off
+meson compile -C build/native lc0
+```
+
+The two options make lc0 build its ordinary CPU backend; without any backend,
+lc0 refuses to build.
 
 ## How it works
 
