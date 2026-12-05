@@ -5,6 +5,8 @@
 //
 //   echo -e "uci\nposition startpos\ngo movetime 1000" | node cli.js
 //
+//   node cli.js --weights=other-network.pb.gz   use another network
+//
 // This file is part of Leela Chess Zero.
 // Copyright (C) 2026 The LCZero Authors
 //
@@ -21,18 +23,70 @@
 // You should have received a copy of the GNU General Public License
 // along with Leela Chess Zero.  If not, see <http://www.gnu.org/licenses/>.
 
-// Command line arguments are the engine's own flags, e.g. --threads=4.
+'use strict';
+
+import {readFile} from 'node:fs/promises';
+
+// Command line arguments are the engine's own flags, e.g. --threads=4, with
+// one exception: the engine has a filesystem of its own and cannot read the
+// network named with --weights=<file> or -w <file>. Such a file is read here
+// instead and named by its path in the engine.
+//
+// Returns {arguments, networks}, where networks is a list of
+// {onDisk, inEngine}.
+function commandLineWithNetworks(args) {
+  const arguments_ = [];
+  const networks = [];
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    let file;
+    let namesNext = false;  // the file is the argument after the flag
+    if (flag.startsWith('--weights=')) file = flag.slice('--weights='.length);
+    else if (flag === '--weights' || flag === '-w') {
+      file = args[i + 1];
+      namesNext = true;
+    }
+    if (file === undefined) {
+      arguments_.push(flag);
+      continue;
+    }
+    if (namesNext) i++;
+    if (!file) throw new Error(`${flag} needs the path of a network file`);
+    // "<autodiscover>" is a special value of the engine, not a file.
+    if (file === '<autodiscover>') {
+      arguments_.push(flag, file);
+      continue;
+    }
+    const inEngine = `/lc0-network-${networks.length}.pb.gz`;
+    networks.push({onDisk: file, inEngine});
+    arguments_.push(`--weights=${inEngine}`);
+  }
+  return {arguments: arguments_, networks};
+}
+
 async function main() {
+  // Whoever reads the output may close it early, e.g. `lczero-wasm | head -1`.
+  // That is not an error of the engine.
+  process.stdout.on('error', (error) => {
+    if (error.code !== 'EPIPE') throw error;
+    process.exit(0);
+  });
+
   const {Lc0Engine} = await import('./engine.js');
   // The engine's threads do not keep Node.js running by themselves, so keep
   // the process alive until the engine stops.
   setInterval(() => {}, 3600000);
+  const {arguments: args, networks} = commandLineWithNetworks(process.argv.slice(2));
   const engine = await Lc0Engine.create({
-    arguments: process.argv.slice(2),
+    arguments: args,
     // End the process when the engine stops, i.e. on "quit" or at the end of
     // the input.
     lc0OnExit: () => process.exit(0),
   });
+  // Put the networks named on the command line where the engine finds them.
+  for (const network of networks) {
+    engine.writeFile(network.inEngine, await readFile(network.onDisk));
+  }
   // The engine answers a search with "bestmove". At the end of the input the
   // engine is stopped, but a search which is still running is allowed to
   // finish first.
@@ -41,6 +95,11 @@ async function main() {
   engine.onoutput = (line) => {
     process.stdout.write(`${line}\n`);
     if (line.startsWith('bestmove')) {
+      searching = false;
+      onSearchFinished?.();
+    } else if (searching && line.startsWith('error')) {
+      // A search which fails, e.g. because its weights file is missing,
+      // reports an error and sends no "bestmove".
       searching = false;
       onSearchFinished?.();
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Static file server for trying out the lc0 WebAssembly build.
 //
-// Usage: node web/serve.js [port] [directory]
+// Usage: node serve.js [port] [directory]
 //   port       default 8765
 //   directory  directory to serve, default: this directory
 //
@@ -30,47 +30,56 @@ import http from 'node:http';
 import {createReadStream} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-
-const port = Number(process.argv[2] ?? 8765);
-const root = path.resolve(process.argv[3] ?? path.dirname(fileURLToPath(import.meta.url)));
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.png': 'image/png',
   '.gz': 'application/gzip',
 };
 
-const server = http.createServer(async (request, response) => {
-  response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-  response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-  try {
-    const url = new URL(request.url, 'http://localhost');
-    let file = path.join(root, decodeURIComponent(url.pathname));
-    // Directories serve their index.html. stat() also rejects paths that
-    // escape the root, as they don't exist.
-    if ((await stat(file)).isDirectory()) file = path.join(file, 'index.html');
-    response.setHeader('Content-Type',
-                       contentTypes[path.extname(file)] ?? 'application/octet-stream');
-    createReadStream(file).pipe(response);
-  } catch {
-    response.statusCode = 404;
-    response.end('Not found');
-  }
-});
+// Creates a server which sends the files in @root with the headers which
+// let browsers run the engine's search threads. It is not listening yet.
+export function createServer(root) {
+  return http.createServer(async (request, response) => {
+    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    try {
+      const url = new URL(request.url, 'http://localhost');
+      let file = path.join(root, decodeURIComponent(url.pathname));
+      // Directories serve their index.html. stat() also rejects paths that
+      // escape the root, as they don't exist.
+      if ((await stat(file)).isDirectory()) file = path.join(file, 'index.html');
+      response.setHeader('Content-Type',
+                         contentTypes[path.extname(file)] ?? 'application/octet-stream');
+      createReadStream(file).pipe(response);
+    } catch {
+      response.statusCode = 404;
+      response.end('Not found');
+    }
+  });
+}
 
-server.on('error', (error) => {
-  if (error.code === 'EADDRINUSE') {
-    console.error(`Port ${port} is already in use, choose another one: node web/serve.js <port>`);
-  } else {
-    console.error(error);
-  }
-  process.exit(1);
-});
+// Run as a program: serve @root on @port.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const port = Number(process.argv[2] ?? 8765);
+  const root = path.resolve(process.argv[3] ?? path.dirname(fileURLToPath(import.meta.url)));
 
-server.listen(port, () => {
-  console.log(`Serving ${root} at http://localhost:${port}/`);
-});
+  const server = createServer(root);
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`Port ${port} is already in use, choose another one: node serve.js <port>`);
+    } else {
+      console.error(error);
+    }
+    process.exit(1);
+  });
+
+  server.listen(port, () => {
+    console.log(`Serving ${root} at http://localhost:${port}/`);
+  });
+}

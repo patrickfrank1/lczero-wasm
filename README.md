@@ -1,17 +1,27 @@
 # lczero-wasm
 
+> **This is not a project of the Leela Chess Zero team.** This package is
+> made and published by others, who are not affiliated with the
+> [Leela Chess Zero](https://lczero.org) project or its maintainers.
+> Leela Chess Zero has not reviewed or endorsed it.
+>
+> **To the Leela Chess Zero maintainers:** if you would like to take over
+> this project, its repository or its name on npm, please get in touch by
+> opening an issue in the repository of this package.
+
 Leela Chess Zero compiled to WebAssembly, with the same interface as
 [stockfish.js](https://github.com/nmrugg/stockfish.js): the engine is a Web
-Worker which speaks the UCI protocol. This is an independent package, not
-published by the Leela Chess Zero project.
+Worker which speaks the UCI protocol.
 
 The engine is built from the lc0 source code with the changes in this
 repository, see "Build" below. Its
-default neural network is embedded in it, so the engine is complete in itself.
-It uses the CPU backend without a BLAS library, and it is slow: a few nodes
-per second, so it is suitable for demonstrations and experiments, not for
-strong play. Search, rules and network format are the same as in the native
-engine.
+default neural network is embedded in it, like the network of
+[stockfish.js](https://github.com/nmrugg/stockfish.js), so the engine is
+complete in itself.
+It uses the CPU backend without a BLAS library, and it is slow: a few
+nodes per second with the default network, so it is suitable for
+demonstrations and experiments, not for strong play. Search, rules and network
+format are the same as in the native engine.
 
 ## Repository
 
@@ -21,6 +31,7 @@ engine.
 | `engine.js` | Loads the engine without a Worker, for pages which prefer that. |
 | `index.cjs`, `cli.js` | The Node.js interface of the npm package. |
 | `index.html`, `serve.js` | A page to play against the engine, and a web server for it. |
+| `test/` | The test suite, run it with `npm test`. |
 | `build.sh`, `patches/`, `meson/` | The build: a script which checks out lc0, applies the changes of this repository to it and compiles it. |
 | `LICENSE`, `README.md`, `package.json` | The license and the description of the npm package. |
 | `lc0-engine.js`, `lc0-engine.wasm`, `build-info.json` | Created by the build: the compiled engine with its default network embedded (`t1-256x10-distilled-swa-2432500`, about 39 MB in total), and a record of what it was built from. |
@@ -57,13 +68,95 @@ console. `serve.js` is a small web server which sends the headers:
 node serve.js [port] [directory]
 ```
 
-### Other network
+## Networks
 
-To use another network than the embedded one, append its URL to the worker's
-URL:
+The engine has one network embedded, the default network in the table below.
+Any network of the [lc0 network format](https://lczero.org/play/networks/bestnets/)
+can be loaded in its place. All of them are slow in WebAssembly, and the
+larger a network is, the slower the engine gets. The default network,
+`t1-512x15x8h-distilled-swa-3395000` and the Maia networks were tried in this
+engine; the others were not, they only use the same format.
+
+### Networks for strong play
+
+These are the [best networks of the Leela Chess Zero
+project](https://lczero.org/play/networks/bestnets/). "Made for" is what the
+lc0 website recommends them for; on the native engine, which is much faster.
+
+| Network | File size | Made for | Download |
+| --- | --- | --- | --- |
+| `t1-256x10-distilled-swa-2432500` | 37 MB | The smallest of the recommended networks. This is the embedded default. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz) |
+| `t1-512x15x8h-distilled-swa-3395000` | 150 MB | Stronger play on CPUs and GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/t1-512x15x8h-distilled-swa-3395000.pb.gz) |
+| `t3-512x15x16h-distill2-swa-03477500` | 155 MB | Stronger play on CPUs and GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/big-transformers/t3-512x15x16h-distill2-swa-03477500.pb.gz) |
+| `T82-768x15x24h-swa-7464000` | 170 MB | Stronger play, mostly on GPUs. | [storage.lczero.org](https://storage.lczero.org/files/768x15x24h-t82-swa-7464000.pb.gz) |
+| `BT3-768x15x24h-swa-2790000` | 191 MB | Stronger play, mostly on GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/BT3-768x15x24h-swa-2790000.pb.gz) |
+| `BT4-1024x15x32h-swa-6147500` | 336 MB | The strongest play, on large GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/big-transformers/BT4-1024x15x32h-swa-6147500.pb.gz) |
+| `BT4-1024x15x32h-swa-6147500-policytune-332` | 383 MB | The strongest play, on large GPUs. | [storage.lczero.org](https://storage.lczero.org/files/networks-contrib/BT4-1024x15x32h-swa-6147500-policytune-332.pb.gz) |
+
+### Networks which play like humans
+
+The [Maia networks](https://lczero.org/play/networks/sparring-nets/) were
+trained on human games. Each one plays like a human of the given rating, with
+human-like mistakes, which makes them useful for training and for casual play.
+They were made by the [Maia Chess project](https://maiachess.com/) of the
+University of Toronto. They are about 1.3 MB each. The engine searches much
+faster with them than with the default network: on the machine where the
+default network reached two nodes per second, they reached about 350.
+
+| Network | Rating | Download |
+| --- | --- | --- |
+| `maia-1100` | 1100 | [maia-1100.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1100.pb.gz) |
+| `maia-1200` | 1200 | [maia-1200.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1200.pb.gz) |
+| `maia-1300` | 1300 | [maia-1300.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1300.pb.gz) |
+| `maia-1400` | 1400 | [maia-1400.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1400.pb.gz) |
+| `maia-1500` | 1500 | [maia-1500.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1500.pb.gz) |
+| `maia-1600` | 1600 | [maia-1600.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1600.pb.gz) |
+| `maia-1700` | 1700 | [maia-1700.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1700.pb.gz) |
+| `maia-1800` | 1800 | [maia-1800.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1800.pb.gz) |
+| `maia-1900` | 1900 | [maia-1900.pb.gz](https://github.com/CSSLab/maia-chess/releases/download/v1.0/maia-1900.pb.gz) |
+| `maia-2200` | 2200 | [maia-2200.pb.gz](https://github.com/CallOn84/LeelaNets/raw/refs/heads/main/Nets/Maia%202200/maia-2200.pb.gz) |
+
+The lc0 website recommends to search one node with them, `go nodes 1`.
+
+### Using another network
+
+How a network is given to the engine depends on how the engine is used. The
+network replaces the embedded one.
+
+In the browser, append the URL of the network file to the URL of the worker:
 
 ```js
 new Worker("./lc0.js?network=" + encodeURIComponent(networkUrl));
+```
+
+The browser downloads the network file from that URL. It has to be a file
+which the page is allowed to download, so put it on the page's own server.
+As far as the authors could tell, the servers of the Leela Chess Zero
+project do not allow pages of other sites to download their files. The page `index.html` of
+this repository lets the user choose a network file instead.
+
+With `engine.js`, pass the network to `Lc0Engine.create()` or load it later:
+
+```js
+const engine = await Lc0Engine.create({networkUrl: "./maia-1900.pb.gz"});
+// or
+await engine.loadNetwork("./maia-1900.pb.gz");
+```
+
+In Node.js, name the network file on the command line, with the `--weights`
+flag of lc0:
+
+```shell
+lczero-wasm --weights=maia-1900.pb.gz
+node cli.js -w maia-1900.pb.gz
+```
+
+`require("lczero-wasm")` takes the same flag in `options.arguments`:
+
+```js
+const lc0 = require("lczero-wasm")((line) => console.log(line), {
+  arguments: ["--weights=maia-1900.pb.gz"],
+});
 ```
 
 ## Node.js
@@ -84,7 +177,7 @@ object with:
 
 - `postMessage(line)` or `processCommand(line)`: send a UCI command.
 - `on("message", (line) => ...)` or `onmessage = (line) => ...`: receive output.
-  The function passed to `require("lc0")(...)` is used for this as well.
+  The function passed to `require("lczero-wasm")(...)` is used for this as well.
 - `on("error", (error) => ...)`: the engine could not be started or exited
   unexpectedly.
 - `terminate()`: stop the engine. Call it when you are done, otherwise the
@@ -97,6 +190,10 @@ from stdin and writes the output to stdout, like the native `lc0` binary:
 echo -e "uci\nposition startpos\ngo movetime 1000" | lczero-wasm
 ```
 
+The arguments of the command are the flags of the native `lc0`, e.g.
+`--threads=4`, and `--weights=<file>` to use another network, see
+"Networks" above.
+
 To try the package locally without publishing it:
 
 ```shell
@@ -104,6 +201,18 @@ npm pack && npm install -g ./lczero-wasm-<version>.tgz
 ```
 
 The package is marked `private`, so it is not published by accident.
+
+## Tests
+
+```shell
+npm test
+```
+
+The tests need no dependencies besides Node.js. They start the engine
+through each interface, the command, `require("lczero-wasm")`, `engine.js`
+and `lc0.js`, and check the UCI handshake and a short search. A search is
+slow, so the suite takes about ten seconds. The tests of `serve.js` need the
+files of the repository and are skipped in an installed package.
 
 ## License and source
 

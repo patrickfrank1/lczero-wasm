@@ -10,6 +10,8 @@
     ".": "./index.cjs",
     "./lc0.js": "./lc0.js",
     "./engine.js": "./engine.js",
+    "./lc0-engine.js": "./lc0-engine.js",
+    "./lc0-engine.wasm": "./lc0-engine.wasm",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -24,8 +26,12 @@
     "lc0.js",
     "engine.js",
     "lc0-engine.js",
-    "lc0-engine.wasm"
+    "lc0-engine.wasm",
+    "test"
   ],
+  "scripts": {
+    "test": "node --test"
+  },
   "engines": {
     "node": ">=18"
   },
