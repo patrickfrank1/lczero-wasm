@@ -102,3 +102,20 @@ test('build-info.json records what the engine was built from', () => {
     assert.equal(createHash('sha256').update(readFileSync(patch)).digest('hex'), sha256, file);
   }
 });
+
+test('the demo page offers every network of README.md, with and without ONNX', () => {
+  const readme = readFileSync(rootPath('README.md'), 'utf8');
+  const tables = readme.slice(readme.indexOf('## Networks'), readme.indexOf('### Using another network'));
+  const documented = Array.from(tables.matchAll(/^\| `([^`]+)` \|/gm), (match) => match[1]);
+  const demo = readFileSync(rootPath('index.html'), 'utf8');
+  const offered = Array.from(demo.matchAll(/^  \['([^']+)', '([^']+)', '([^']+)', /gm),
+                             (match) => ({name: match[1], file: match[2], model: match[3]}));
+  assert.deepEqual(offered.map(({name}) => name), documented);
+  // The sizes are the ones of the tables of README.md.
+  const maiaNote = /Their\s+models in ONNX format are (.+?) each/.exec(tables)?.[1];
+  for (const {name, file, model} of offered) {
+    const row = tables.split('\n').find((line) => line.startsWith(`| \`${name}\``));
+    if (name.startsWith('maia-')) assert.equal(model, maiaNote, name);
+    else assert.ok(row.includes(`| ${file} | ${model} |`), `${name}: ${file}, ${model}`);
+  }
+});

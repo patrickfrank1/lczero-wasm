@@ -6,19 +6,40 @@
   body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
   fieldset { margin-bottom: 1rem; }
   label { margin-right: 1rem; }
+  select { max-width: 100%; }
   pre { background: #f4f4f4; padding: .5rem; height: 18rem; overflow: auto; }
 </style>
 <h1>lc0 in the browser</h1>
 <p id="status">Loading the engine and its network…</p>
 <fieldset>
   <legend>Neural network</legend>
-  <p>The engine has its default network built in. To use another
-    network file (e.g. from the
-    <a href="https://lczero.org/play/networks/bestnets/" target="_blank" rel="noopener">lc0 website</a>),
-    choose it here. The file stays in this browser.
-    <input id="net" type="file" accept=".gz,.pb,.onnx">
+  <p>
+    <label for="net">Network</label>
+    <select id="net"></select>
+    <button id="load">Load</button>
   </p>
-  <p>The engine is slow, so larger networks mean longer waits per move.</p>
+  <p id="netinfo"></p>
+  <p>
+    The network is evaluated by
+    <label><input id="eval-own" type="radio" name="eval" value="own" checked> the engine's own code</label>
+    <label><input id="eval-onnx" type="radio" name="eval" value="onnx"> ONNX Runtime Web</label>
+  </p>
+  <p>ONNX Runtime Web is several times faster than the engine's own code. It
+    needs the network as a model in ONNX format, which is about twice the size
+    of the network file for the large networks, and it loads ONNX Runtime from
+    cdn.jsdelivr.net. The engine is slow either way, so a larger network means
+    a longer wait per move.</p>
+  <p>
+    The networks are the ones listed in the README. <code>./build-onnx.sh</code>
+    of this repository downloads them to <code>build/networks/</code> and makes
+    their models in <code>build/onnx/</code>; those which it has not made are
+    marked below.
+  </p>
+  <p>
+    Or use files of your own, which stay in this browser:
+    <label>network file <input id="netfile" type="file" accept=".gz,.pb"></label>
+    <label>its model in ONNX format (optional) <input id="modelfile" type="file" accept=".onnx"></label>
+  </p>
 </fieldset>
 <fieldset>
   <legend>Position</legend>
@@ -31,6 +52,7 @@
   <label>Think for <input id="movetime" type="number" value="3000" min="1" step="100"> ms</label>
   <button id="go">Engine move</button>
   <button id="stop">Stop</button>
+  <p id="speed"></p>
 </fieldset>
 <pre id="output"></pre>
 <script type="module">
@@ -40,13 +62,103 @@ const $ = (id) => document.getElementById(id);
 const moves = [];
 let worker = null;
 
-function startEngine(networkUrl) {
+// The networks which README.md lists: its name, the size of the network file,
+// the size of its model in ONNX format and what it is for. The first one is
+// embedded in the engine; build-onnx.sh puts the files of the others into
+// build/networks/ and build/onnx/.
+const networks = [
+  ['t1-256x10-distilled-swa-2432500', '37 MB', '81 MB', 'the default network, embedded in the engine'],
+  ['t1-512x15x8h-distilled-swa-3395000', '150 MB', '330 MB', 'stronger play on CPUs'],
+  ['t3-512x15x16h-distill2-swa-03477500', '155 MB', '342 MB', 'stronger play on CPUs'],
+  ['T82-768x15x24h-swa-7464000', '170 MB', '379 MB', 'stronger play, mostly on GPUs'],
+  ['BT3-768x15x24h-swa-2790000', '191 MB', '410 MB', 'stronger play, mostly on GPUs'],
+  ['BT4-1024x15x32h-swa-6147500', '336 MB', '741 MB', 'the strongest play, on large GPUs'],
+  ['BT4-1024x15x32h-swa-6147500-policytune-332', '383 MB', '741 MB', 'the strongest play, on large GPUs'],
+  ['maia-1100', '1 MB', '3 MB', 'plays like a human with a rating of about 1100'],
+  ['maia-1200', '1 MB', '3 MB', 'plays like a human with a rating of about 1200'],
+  ['maia-1300', '1 MB', '3 MB', 'plays like a human with a rating of about 1300'],
+  ['maia-1400', '1 MB', '3 MB', 'plays like a human with a rating of about 1400'],
+  ['maia-1500', '1 MB', '3 MB', 'plays like a human with a rating of about 1500'],
+  ['maia-1600', '1 MB', '3 MB', 'plays like a human with a rating of about 1600'],
+  ['maia-1700', '1 MB', '3 MB', 'plays like a human with a rating of about 1700'],
+  ['maia-1800', '1 MB', '3 MB', 'plays like a human with a rating of about 1800'],
+  ['maia-1900', '1 MB', '3 MB', 'plays like a human with a rating of about 1900'],
+  ['maia-2200', '1 MB', '3 MB', 'plays like a human with a rating of about 2200'],
+];
+const kDefault = networks[0][0];
+const networkUrl = (name) => `./build/networks/${name}.pb.gz`;
+const modelUrl = (name) => `./build/onnx/${name}.onnx`;
+
+// Files of the user, as blob URLs.
+const ownFiles = {network: null, model: null};
+// For each network, whether build-onnx.sh made its network file and its
+// model; filled in by checkFiles().
+const available = new Map();
+
+for (const [name, , , note] of networks) {
+  $('net').append(new Option(`${name} (${note})`, name));
+}
+
+async function exists(url) {
+  try {
+    return (await fetch(url, {method: 'HEAD'})).ok;
+  } catch {
+    return false;
+  }
+}
+
+async function checkFiles() {
+  await Promise.all(networks.map(async ([name]) => {
+    available.set(name, {
+      network: await exists(networkUrl(name)),
+      model: await exists(modelUrl(name)),
+    });
+  }));
+  updateChoices();
+}
+
+// Shows what is needed for the selected network and what is there.
+function updateChoices() {
+  const name = $('net').value;
+  const [, fileSize, modelSize] = networks.find(([n]) => n === name);
+  const files = available.get(name);
+  const embedded = name === kDefault;
+  $('netinfo').textContent = `Network file: ${fileSize}` + (embedded ? ', embedded in the engine' : '')
+    + `. Model in ONNX format: ${modelSize}.`;
+  for (const option of $('net').options) {
+    const has = available.get(option.value);
+    option.disabled = has ? !has.network && option.value !== kDefault : false;
+    option.textContent = option.textContent.replace(/ \(.*?\)$/, '')
+      + (has && !has.network && option.value !== kDefault ? ' (not downloaded)' : '');
+  }
+  $('eval-onnx').disabled = files ? !files.model : false;
+  if ($('eval-onnx').disabled) $('eval-own').checked = true;
+  $('load').disabled = files ? !(files.network || embedded) : false;
+}
+
+function startEngine({network, model, what}) {
   worker?.terminate();
-  worker = new Worker(networkUrl ? `./lc0.js?network=${encodeURIComponent(networkUrl)}` : './lc0.js');
-  worker.onmessage = (event) => onOutput(event.data);
-  worker.onerror = (event) => {
-    $('status').textContent = `Engine error: ${event.message}`;
+  const params = new URLSearchParams();
+  if (network) params.set('network', network);
+  if (model) params.set('onnx', model);
+  const current = new Worker('./lc0.js' + (params.size ? '?' + params : ''));
+  worker = current;
+  current.onmessage = (event) => {
+    if (current === worker) onOutput(event.data);
   };
+  current.onerror = (event) => {
+    if (current !== worker) return;
+    // Workers report errors as "Uncaught <message>".
+    $('status').textContent = `Engine error: ${event.message.replace(/^Uncaught /, '')}`;
+    $('go').disabled = true;
+    updateChoices();
+  };
+  $('status').textContent = `Loading ${what}… The engine answers when it is ready.`;
+  $('speed').textContent = '';
+  $('go').disabled = true;
+  // The worker keeps commands until the engine is loaded; "uciok" tells that
+  // the engine is ready.
+  send('uci');
 }
 
 function send(line) {
@@ -62,6 +174,17 @@ function position() {
 function onOutput(line) {
   $('output').append(line + '\n');
   $('output').scrollTop = $('output').scrollHeight;
+  if (line === 'uciok') {
+    $('status').textContent = 'Ready.';
+    $('go').disabled = false;
+    updateChoices();
+    return;
+  }
+  // The speed of the search, for comparing the networks.
+  const number = (field) => new RegExp(` ${field} (\\d+)`).exec(line)?.[1];
+  if (line.startsWith('info ') && number('nodes')) {
+    $('speed').textContent = `${number('nodes')} nodes, ${number('time')} ms, ${number('nps')} nodes per second.`;
+  }
   if (line.startsWith('bestmove')) {
     moves.push(line.split(' ')[1]);
     $('moves').textContent = moves.join(' ');
@@ -69,14 +192,32 @@ function onOutput(line) {
   }
 }
 
-$('net').addEventListener('change', () => {
-  const file = $('net').files[0];
-  if (!file) return;
-  // The worker fetches the network from a URL, which for a local file is a
-  // blob URL.
-  startEngine(URL.createObjectURL(file));
-  $('status').textContent = `Loading ${file.name}… The first search is slower while the network is loaded.`;
-});
+function loadChoice() {
+  const name = $('net').value;
+  const withModel = $('eval-onnx').checked && !$('eval-onnx').disabled;
+  const network = name === kDefault ? null : networkUrl(name);
+  const model = withModel ? modelUrl(name) : null;
+  startEngine({
+    network,
+    model,
+    what: name + (withModel ? ' with ONNX Runtime Web' : ''),
+  });
+}
+
+$('load').addEventListener('click', loadChoice);
+$('net').addEventListener('change', updateChoices);
+
+for (const [id, key] of [['netfile', 'network'], ['modelfile', 'model']]) {
+  $(id).addEventListener('change', () => {
+    const file = $(id).files[0];
+    if (!file) return;
+    // The worker fetches the files from a URL, which for a local file is a
+    // blob URL. A model has to be made from the network which the engine
+    // uses: this file, or the embedded one.
+    ownFiles[key] = URL.createObjectURL(file);
+    startEngine({...ownFiles, what: file.name});
+  });
+}
 
 $('move').addEventListener('change', () => {
   const move = $('move').value.trim();
@@ -87,13 +228,14 @@ $('move').addEventListener('change', () => {
 
 $('go').addEventListener('click', () => {
   $('status').textContent = 'Thinking…';
+  $('speed').textContent = '';
   send(position());
   send(`go movetime ${$('movetime').value}`);
 });
 
 $('stop').addEventListener('click', () => send('stop'));
 
-startEngine();
-$('status').textContent = 'Ready. The first move takes a little longer while the network is loaded.';
+startEngine({what: 'the engine and its network'});
+checkFiles();
 </script>
 </html>

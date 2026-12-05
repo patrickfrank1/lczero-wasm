@@ -30,7 +30,7 @@ format are the same as in the native engine.
 | `lc0.js` | The engine as a Web Worker. Post UCI commands, receive UCI output. |
 | `engine.js` | Loads the engine without a Worker, for pages which prefer that. |
 | `index.cjs`, `cli.js` | The Node.js interface of the npm package. |
-| `index.html`, `serve.js` | A page to play against the engine, and a web server for it. |
+| `index.html`, `serve.js` | A page which tries the engine with the networks below, and a web server for it. |
 | `test/` | The test suite, run it with `npm test`. |
 | `build.sh`, `patches/`, `meson/` | The build: a script which checks out lc0, applies the changes of this repository to it and compiles it. |
 | `LICENSE`, `README.md`, `package.json` | The license and the description of the npm package. |
@@ -67,6 +67,24 @@ console. `serve.js` is a small web server which sends the headers:
 ```shell
 node serve.js [port] [directory]
 ```
+
+### Try it out
+
+`index.html` is a small page for trying the engine. Start the server in this
+repository and open the page:
+
+```shell
+node serve.js
+```
+
+Then open `http://localhost:8765/`. The page lets you choose any network of
+"Networks" below and whether the engine evaluates it with its own code or
+with ONNX Runtime Web, which is faster. It lists all of them once
+`./build-onnx.sh` has downloaded them and made their models (see "Faster
+search with ONNX Runtime Web"); before that, only the embedded network is
+available. It also takes network files and models of your own. After each
+search it shows how many nodes per second the engine reached, to compare
+the networks.
 
 ## Networks
 
@@ -135,7 +153,7 @@ The browser downloads the network file from that URL. It has to be a file
 which the page is allowed to download, so put it on the page's own server.
 As far as the authors could tell, the servers of the Leela Chess Zero
 project do not allow pages of other sites to download their files. The page `index.html` of
-this repository lets the user choose a network file instead.
+this repository lets the user choose a network file instead; see "Try it out".
 
 With `engine.js`, pass the network to `Lc0Engine.create()` or load it later:
 

@@ -63,7 +63,9 @@ function onnxArguments(args) {
 function text_(bytes) {
   let end = 0;
   while (end < bytes.length && bytes[end] !== 0) end++;
-  return new TextDecoder().decode(bytes.subarray(0, end));
+  // The bytes may lie in shared memory, which browsers' TextDecoder refuses,
+  // so copy them out.
+  return new TextDecoder().decode(Uint8Array.from(bytes.subarray(0, end)));
 }
 
 const kOrtCdn = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
