@@ -1,9 +1,14 @@
 {
   "name": "lczero-wasm",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Leela Chess Zero (lc0) compiled to WebAssembly, with the same interface as stockfish.js",
   "license": "GPL-3.0-or-later",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/patrickfrank1/lczero-wasm.git"
+  },
+  "bugs": "https://github.com/patrickfrank1/lczero-wasm/issues",
+  "homepage": "https://github.com/patrickfrank1/lczero-wasm#readme",
   "type": "module",
   "main": "index.cjs",
   "exports": {
@@ -29,6 +34,9 @@
     "lc0-engine.js",
     "lc0-engine.wasm",
     "onnx-worker.mjs",
+    "build.sh",
+    "patches",
+    "meson",
     "test"
   ],
   "peerDependencies": {

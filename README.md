@@ -320,13 +320,18 @@ The arguments of the command are the flags of the native `lc0`, e.g.
 `--threads=4`, and `--weights=<file>` to use another network, see
 "Networks" above.
 
-To try the package locally without publishing it:
+To install it:
+
+```shell
+npm install lczero-wasm
+npm install -g lczero-wasm    # for the lczero-wasm command
+```
+
+To try a version which is not published yet:
 
 ```shell
 npm pack && npm install -g ./lczero-wasm-<version>.tgz
 ```
-
-The package is marked `private`, so it is not published by accident.
 
 ## Tests
 
@@ -367,8 +372,9 @@ University of Illinois/NCSA licenses.
 The source of the engine is the lc0 source code at the version named as
 `lc0Commit` in `build-info.json`, with the patches from the `patches/`
 directory of this repository applied, built by its `build.sh` script with the
-Emscripten version named there. The field `lczeroWasmCommit` is the version
-of this repository the engine was built from. If
+Emscripten version named there. The npm package contains `build.sh`, the
+patches and the build options in `meson/`. The field `lczeroWasmCommit` is
+the version of this repository the engine was built from. If
 `lczeroWasmCommitHasChanges` is `true`, uncommitted changes went into the
 build, and the source corresponds to no commit.
 
