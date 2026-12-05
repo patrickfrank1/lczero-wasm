@@ -1,0 +1,81 @@
+From: lczero-wasm contributors
+Subject: [PATCH 1/2] Portability fixes for 32-bit and Emscripten targets
+
+Three changes which are needed to compile lc0 with Emscripten (wasm32):
+
+- node.h: the sizeof(Node) check keys on the pointer width instead of an
+  explicit list of 32-bit architectures.
+- onnx2leela.cc: include <iterator> for std::inserter.
+- logging.cc: use the fallback time formatting on Emscripten, whose libc++
+  has <format> but no chrono time zone database.
+
+---
+diff --git a/src/search/classic/node.h b/src/search/classic/node.h
+index 8a4e598..e35487e 100644
+--- a/src/search/classic/node.h
++++ b/src/search/classic/node.h
+@@ -29,6 +29,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdint>
+ #include <iostream>
+ #include <memory>
+ #include <mutex>
+@@ -347,7 +348,9 @@ class Node {
+ #endif
+ 
+ // A basic sanity check. This must be adjusted when Node members are adjusted.
+-#if defined(__i386__) || (defined(__arm__) && !defined(__aarch64__))
++// The size depends on the pointer width (4 bytes on 32-bit targets such as
++// x86, ARM or WebAssembly).
++#if UINTPTR_MAX == 0xFFFFFFFFu
+ static_assert(sizeof(Node) == 48, "Unexpected size of Node for 32bit compile");
+ #else
+ static_assert(sizeof(Node) == 64, "Unexpected size of Node");
+diff --git a/src/tools/onnx2leela.cc b/src/tools/onnx2leela.cc
+index ff90a6e..b497989 100644
+--- a/src/tools/onnx2leela.cc
++++ b/src/tools/onnx2leela.cc
+@@ -29,6 +29,7 @@
+ 
+ #include <algorithm>
+ #include <fstream>
++#include <iterator>
+ #include <set>
+ 
+ #include "proto/net.pb.h"
+diff --git a/src/utils/logging.cc b/src/utils/logging.cc
+index 286b517..1756d42 100644
+--- a/src/utils/logging.cc
++++ b/src/utils/logging.cc
+@@ -28,7 +28,10 @@
+ #include "utils/logging.h"
+ 
+ #include <version>
+-#if __cpp_lib_format >= 201907L
++// Emscripten's libc++ has <format> but is built without the chrono time zone
++// database, so there is no std::chrono::current_zone() there.
++#if __cpp_lib_format >= 201907L && !defined(__EMSCRIPTEN__)
++#define LC0_HAS_CHRONO_TIME_ZONE 1
+ #include <chrono>
+ #include <format>
+ #endif
+@@ -106,7 +109,7 @@ std::chrono::time_point<std::chrono::system_clock> SteadyClockToSystemClock(
+ }
+ 
+ namespace {
+-#if __cpp_lib_format >= 201907L
++#if defined(LC0_HAS_CHRONO_TIME_ZONE)
+ const std::chrono::time_zone* GetCurrentTimeZone() {
+   try {
+     return std::chrono::current_zone();
+@@ -120,7 +123,7 @@ const std::chrono::time_zone* GetCurrentTimeZone() {
+ 
+ std::string FormatTime(
+     std::chrono::time_point<std::chrono::system_clock> time) {
+-#if __cpp_lib_format >= 201907L
++#if defined(LC0_HAS_CHRONO_TIME_ZONE)
+   static auto* zone = GetCurrentTimeZone();
+   return zone ? std::format("{0:%m%d %T}", zone->to_local(time))
+               : std::format("{0:%m%d %T}", time);

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>lc0 in the browser</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  fieldset { margin-bottom: 1rem; }
+  label { margin-right: 1rem; }
+  pre { background: #f4f4f4; padding: .5rem; height: 18rem; overflow: auto; }
+</style>
+<h1>lc0 in the browser</h1>
+<p id="status">Loading the engine and its network…</p>
+<fieldset>
+  <legend>Neural network</legend>
+  <p>The engine has its default network built in. To use another
+    network file (e.g. from the
+    <a href="https://lczero.org/play/networks/bestnets/" target="_blank" rel="noopener">lc0 website</a>),
+    choose it here. The file stays in this browser.
+    <input id="net" type="file" accept=".gz,.pb,.onnx">
+  </p>
+  <p>The engine is slow, so larger networks mean longer waits per move.</p>
+</fieldset>
+<fieldset>
+  <legend>Position</legend>
+  <label>Start position <input id="fen" size="50" value="startpos"></label>
+  <p>Moves played so far: <code id="moves"></code></p>
+  <label>Your move <input id="move" size="6" placeholder="e2e4"></label>
+</fieldset>
+<fieldset>
+  <legend>Engine</legend>
+  <label>Think for <input id="movetime" type="number" value="3000" min="1" step="100"> ms</label>
+  <button id="go">Engine move</button>
+  <button id="stop">Stop</button>
+</fieldset>
+<pre id="output"></pre>
+<script type="module">
+// The engine is used like a stockfish.js engine: a Worker to which UCI
+// commands are posted and which answers with UCI output lines.
+const $ = (id) => document.getElementById(id);
+const moves = [];
+let worker = null;
+
+function startEngine(networkUrl) {
+  worker?.terminate();
+  worker = new Worker(networkUrl ? `./lc0.js?network=${encodeURIComponent(networkUrl)}` : './lc0.js');
+  worker.onmessage = (event) => onOutput(event.data);
+  worker.onerror = (event) => {
+    $('status').textContent = `Engine error: ${event.message}`;
+  };
+}
+
+function send(line) {
+  worker.postMessage(line);
+}
+
+function position() {
+  const fen = $('fen').value.trim();
+  return `position ${fen === 'startpos' || fen === '' ? 'startpos' : 'fen ' + fen}` +
+         (moves.length ? ' moves ' + moves.join(' ') : '');
+}
+
+function onOutput(line) {
+  $('output').append(line + '\n');
+  $('output').scrollTop = $('output').scrollHeight;
+  if (line.startsWith('bestmove')) {
+    moves.push(line.split(' ')[1]);
+    $('moves').textContent = moves.join(' ');
+    $('status').textContent = 'Idle.';
+  }
+}
+
+$('net').addEventListener('change', () => {
+  const file = $('net').files[0];
+  if (!file) return;
+  // The worker fetches the network from a URL, which for a local file is a
+  // blob URL.
+  startEngine(URL.createObjectURL(file));
+  $('status').textContent = `Loading ${file.name}… The first search is slower while the network is loaded.`;
+});
+
+$('move').addEventListener('change', () => {
+  const move = $('move').value.trim();
+  if (move) moves.push(move);
+  $('move').value = '';
+  $('moves').textContent = moves.join(' ');
+});
+
+$('go').addEventListener('click', () => {
+  $('status').textContent = 'Thinking…';
+  send(position());
+  send(`go movetime ${$('movetime').value}`);
+});
+
+$('stop').addEventListener('click', () => send('stop'));
+
+startEngine();
+$('status').textContent = 'Ready. The first move takes a little longer while the network is loaded.';
+</script>
+</html>

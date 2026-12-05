@@ -1,0 +1,7 @@
+# Build output
+build/
+lc0-engine.js
+lc0-engine.wasm
+build-info.json
+node_modules/
+*.tgz

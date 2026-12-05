@@ -1,0 +1,44 @@
+
+# Emscripten / WebAssembly, for running lc0 in a browser.
+#
+# Activate the Emscripten SDK first so that emcc/em++ are on PATH:
+#   source /path/to/emsdk/emsdk_env.sh
+# Then build with build-wasm.sh, which passes the remaining options:
+#   ./build-wasm.sh
+
+[binaries]
+c = 'emcc'
+cpp = 'em++'
+ar = 'emar'
+ranlib = 'emranlib'
+strip = 'emstrip'
+
+[host_machine]
+system = 'emscripten'
+cpu_family = 'wasm32'
+cpu = 'wasm32'
+endian = 'little'
+
+[properties]
+needs_exe_wrapper = true
+
+[built-in options]
+# wasm32 has no shared libraries.
+default_library = 'static'
+
+# lc0 runs its search on worker threads, so pthreads are needed (the page must
+# then be served with cross-origin isolation headers). -fexceptions is required
+# because lc0 uses exceptions for error handling and Emscripten disables them
+# by default. HAVE_UNISTD_H makes the bundled zlib use the platform off_t (64
+# bit) for file offsets instead of a 32 bit `long`, which would otherwise
+# disagree with the libc lseek() signature.
+c_args = ['-pthread', '-msimd128', '-O2', '-DHAVE_UNISTD_H=1']
+cpp_args = ['-pthread', '-msimd128', '-O2', '-fexceptions']
+
+# The engine is driven from JavaScript instead of stdin, and main() waits for
+# queued commands, so it has to run on a worker (PROXY_TO_PTHREAD) to keep the
+# thread that loaded the module responsive. The module is emitted as an ES
+# module (EXPORT_ES6) so that it, and the workers it spawns, can be loaded
+# with plain `import`/module Workers.
+c_link_args = ['-pthread', '-msimd128', '-O2', '-sEXPORT_ES6=1', '-sMODULARIZE=1', '-sEXPORT_NAME=CreateLc0Module', '-sPROXY_TO_PTHREAD=1', '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=256MB', '-sMAXIMUM_MEMORY=4GB', '-sSTACK_SIZE=8MB', '-sEXPORTED_RUNTIME_METHODS=FS,cwrap']
+cpp_link_args = ['-pthread', '-msimd128', '-O2', '-fexceptions', '-sEXPORT_ES6=1', '-sMODULARIZE=1', '-sEXPORT_NAME=CreateLc0Module', '-sPROXY_TO_PTHREAD=1', '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=256MB', '-sMAXIMUM_MEMORY=4GB', '-sSTACK_SIZE=8MB', '-sEXPORTED_RUNTIME_METHODS=FS,cwrap']

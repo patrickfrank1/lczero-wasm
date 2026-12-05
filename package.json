@@ -1,0 +1,43 @@
+{
+  "name": "lczero-wasm",
+  "version": "0.0.0",
+  "description": "Leela Chess Zero (lc0) compiled to WebAssembly, with the same interface as stockfish.js",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "main": "index.cjs",
+  "exports": {
+    ".": "./index.cjs",
+    "./lc0.js": "./lc0.js",
+    "./engine.js": "./engine.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "lczero-wasm": "./cli.js"
+  },
+  "files": [
+    "LICENSE",
+    "build-info.json",
+    "README.md",
+    "index.cjs",
+    "cli.js",
+    "lc0.js",
+    "engine.js",
+    "lc0-engine.js",
+    "lc0-engine.wasm"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "lczero",
+    "lc0",
+    "leela chess zero",
+    "chess",
+    "chess engine",
+    "uci",
+    "wasm",
+    "webassembly",
+    "stockfish.js"
+  ]
+}
