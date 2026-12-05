@@ -6,6 +6,9 @@
 //   echo -e "uci\nposition startpos\ngo movetime 1000" | node cli.js
 //
 //   node cli.js --weights=other-network.pb.gz   use another network
+//   node cli.js --onnx=network.onnx             have the network evaluated by
+//                                               ONNX Runtime Web (slower to
+//                                               load, faster to search)
 //
 // This file is part of Leela Chess Zero.
 // Copyright (C) 2026 The LCZero Authors
@@ -26,22 +29,30 @@
 'use strict';
 
 import {readFile} from 'node:fs/promises';
+import path from 'node:path';
 
 // Command line arguments are the engine's own flags, e.g. --threads=4, with
-// one exception: the engine has a filesystem of its own and cannot read the
+// two exceptions: the engine has a filesystem of its own and cannot read the
 // network named with --weights=<file> or -w <file>. Such a file is read here
-// instead and named by its path in the engine.
+// instead and named by its path in the engine. And --onnx=<file> is not an
+// engine flag at all: it names the ONNX model which the engine's onnx-web
+// backend evaluates (see README.md).
 //
-// Returns {arguments, networks}, where networks is a list of
-// {onDisk, inEngine}.
+// Returns {arguments, networks, onnx}, where networks is a list of
+// {onDisk, inEngine} and onnx is the model file, if any.
 function commandLineWithNetworks(args) {
   const arguments_ = [];
   const networks = [];
+  let onnx;
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     let file;
     let namesNext = false;  // the file is the argument after the flag
-    if (flag.startsWith('--weights=')) file = flag.slice('--weights='.length);
+    if (flag.startsWith('--onnx=')) {
+      onnx = flag.slice('--onnx='.length);
+      if (!onnx) throw new Error('--onnx needs the path of a model in ONNX format');
+      continue;
+    } else if (flag.startsWith('--weights=')) file = flag.slice('--weights='.length);
     else if (flag === '--weights' || flag === '-w') {
       file = args[i + 1];
       namesNext = true;
@@ -61,7 +72,7 @@ function commandLineWithNetworks(args) {
     networks.push({onDisk: file, inEngine});
     arguments_.push(`--weights=${inEngine}`);
   }
-  return {arguments: arguments_, networks};
+  return {arguments: arguments_, networks, onnx};
 }
 
 async function main() {
@@ -76,9 +87,11 @@ async function main() {
   // The engine's threads do not keep Node.js running by themselves, so keep
   // the process alive until the engine stops.
   setInterval(() => {}, 3600000);
-  const {arguments: args, networks} = commandLineWithNetworks(process.argv.slice(2));
+  const {arguments: args, networks, onnx} = commandLineWithNetworks(process.argv.slice(2));
   const engine = await Lc0Engine.create({
     arguments: args,
+    // Resolved from the working directory here, as the user means it.
+    onnx: onnx ? {modelUrl: path.resolve(onnx)} : undefined,
     // End the process when the engine stops, i.e. on "quit" or at the end of
     // the input.
     lc0OnExit: () => process.exit(0),

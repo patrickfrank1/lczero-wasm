@@ -12,6 +12,7 @@
     "./engine.js": "./engine.js",
     "./lc0-engine.js": "./lc0-engine.js",
     "./lc0-engine.wasm": "./lc0-engine.wasm",
+    "./onnx-worker.mjs": "./onnx-worker.mjs",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -27,8 +28,18 @@
     "engine.js",
     "lc0-engine.js",
     "lc0-engine.wasm",
+    "onnx-worker.mjs",
     "test"
   ],
+  "peerDependencies": {
+    "onnxruntime-web": ">=1.20"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-web": {"optional": true}
+  },
+  "devDependencies": {
+    "onnxruntime-web": "1.31.1"
+  },
   "scripts": {
     "test": "node --test"
   },

@@ -40,5 +40,5 @@ cpp_args = ['-pthread', '-msimd128', '-O2', '-fexceptions']
 # thread that loaded the module responsive. The module is emitted as an ES
 # module (EXPORT_ES6) so that it, and the workers it spawns, can be loaded
 # with plain `import`/module Workers.
-c_link_args = ['-pthread', '-msimd128', '-O2', '-sEXPORT_ES6=1', '-sMODULARIZE=1', '-sEXPORT_NAME=CreateLc0Module', '-sPROXY_TO_PTHREAD=1', '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=256MB', '-sMAXIMUM_MEMORY=4GB', '-sSTACK_SIZE=8MB', '-sEXPORTED_RUNTIME_METHODS=FS,cwrap']
-cpp_link_args = ['-pthread', '-msimd128', '-O2', '-fexceptions', '-sEXPORT_ES6=1', '-sMODULARIZE=1', '-sEXPORT_NAME=CreateLc0Module', '-sPROXY_TO_PTHREAD=1', '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=256MB', '-sMAXIMUM_MEMORY=4GB', '-sSTACK_SIZE=8MB', '-sEXPORTED_RUNTIME_METHODS=FS,cwrap']
+c_link_args = ['-pthread', '-msimd128', '-O2', '-sEXPORT_ES6=1', '-sMODULARIZE=1', '-sEXPORT_NAME=CreateLc0Module', '-sPROXY_TO_PTHREAD=1', '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=256MB', '-sMAXIMUM_MEMORY=4GB', '-sSTACK_SIZE=8MB', '-sEXPORTED_RUNTIME_METHODS=FS,cwrap,HEAPU8']
+cpp_link_args = ['-pthread', '-msimd128', '-O2', '-fexceptions', '-sEXPORT_ES6=1', '-sMODULARIZE=1', '-sEXPORT_NAME=CreateLc0Module', '-sPROXY_TO_PTHREAD=1', '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=256MB', '-sMAXIMUM_MEMORY=4GB', '-sSTACK_SIZE=8MB', '-sEXPORTED_RUNTIME_METHODS=FS,cwrap,HEAPU8']

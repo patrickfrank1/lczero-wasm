@@ -1,5 +1,5 @@
 From: lczero-wasm contributors
-Subject: [PATCH 2/2] Add a WebAssembly build driven from JavaScript
+Subject: [PATCH 2/3] Add a WebAssembly build driven from JavaScript
 
 A browser has no stdin, so the WebAssembly build gets its own main() in
 src/wasm/main.cc instead of the stdin/stdout UCI loop:

@@ -159,6 +159,72 @@ const lc0 = require("lczero-wasm")((line) => console.log(line), {
 });
 ```
 
+### Faster search with ONNX Runtime Web
+
+The engine's own code evaluates its network without vector instructions, so
+most of the time of a search goes into that. The engine can hand its network
+to [ONNX Runtime Web](https://onnxruntime.ai/docs/get-started/with-javascript/web.html)
+instead, which uses vector instructions and several threads. On the machine
+of the authors, for a search of 97 nodes from the starting position in Chrome:
+
+| Way of evaluating the network | Time |
+| --- | --- |
+| The engine's own code (1 thread) | 14 s |
+| ONNX Runtime Web, 1 thread | 7.3 s |
+| ONNX Runtime Web, 4 threads | 2.8 s |
+| ONNX Runtime Web, 8 threads (the default there) | 1.9 s |
+
+This needs the network as a model in ONNX format, besides the network file.
+lc0 makes one from a network file, e.g. with a native lc0 binary:
+
+```shell
+lc0 leela2onnx --input=t1-256x10-distilled-swa-2432500.pb.gz --output=default.onnx
+```
+
+The model has to be made from the network which the engine uses: the one
+embedded in it, or one given as described above. The model of the embedded
+network is 81 MB, more than twice the network file.
+
+In the browser, append the URL of the model to the URL of the worker:
+
+```js
+new Worker("./lc0.js?onnx=" + encodeURIComponent(modelUrl));
+```
+
+The page then also needs `onnx-worker.mjs` next to `lc0.js`. It starts ONNX
+Runtime Web, which the page loads from a content delivery network by default
+(the bundle `ort.wasm.min.mjs` of version 1.31.1 on jsDelivr). To load it
+from somewhere else instead, use `engine.js` and set `ortUrl`. ONNX Runtime
+Web uses all but one of the processor's threads, at most 8; to change that,
+append `&onnxThreads=4`.
+
+With `engine.js`, pass the model to `Lc0Engine.create()`:
+
+```js
+const engine = await Lc0Engine.create({
+  onnx: {modelUrl: "./default.onnx"},
+});
+```
+
+Loading the model takes a moment; `create()` reports an error if the model
+cannot be loaded. In Node.js, the package `onnxruntime-web` has to be
+installed next to this package, and ONNX Runtime Web uses one thread there.
+
+With `engine.js`, `provider: 'webgpu'` in the `onnx` option makes ONNX
+Runtime Web use the graphics card where the browser supports that; see the
+[compatibility table](https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html#environment-flags-and-browser-compatibility)
+of ONNX Runtime Web. The authors could not measure how fast that is on a
+graphics card.
+
+On the command line, name the model with `--onnx`:
+
+```shell
+node cli.js --onnx=default.onnx
+lczero-wasm --onnx=default.onnx
+```
+
+`require("lczero-wasm")` takes the same flag in `options.arguments`.
+
 ## Node.js
 
 These files also form an npm package, with the same interface
@@ -214,6 +280,17 @@ and `lc0.js`, and check the UCI handshake and a short search. A search is
 slow, so the suite takes about ten seconds. The tests of `serve.js` need the
 files of the repository and are skipped in an installed package.
 
+The tests of the ONNX Runtime Web backend additionally need the package
+`onnxruntime-web` (`npm install`) and a model in ONNX format of the
+embedded network, e.g. made with a native lc0 as described above:
+
+```shell
+build/native/lc0 leela2onnx --input=build/default-network.pb.gz --output=build/default-network.onnx
+```
+
+They are skipped when either is missing. Another model of the same network
+can be named in the environment variable `LC0_ONNX_MODEL`.
+
 ## License and source
 
 The package is distributed under the
@@ -262,6 +339,12 @@ engine.send("uci");
   `engine.networkUrl` is the network loaded this way, or `null` when the
   engine uses its embedded one.
 - `arguments`: the engine's command line flags, e.g. `{arguments: ['--threads=4']}`.
+- `onnx`: to have the network evaluated by ONNX Runtime Web, see above. Keys:
+  `modelUrl` (required), `threads`, `provider` (`'wasm'`, the default, or
+  `'webgpu'`), `ortUrl` (where to load onnxruntime-web from) and `workerUrl`
+  (the worker which runs the model, by default `onnx-worker.mjs` next to
+  `engine.js`). The engine then searches on one thread unless `arguments`
+  says otherwise.
 - `moduleUrl`: where to load `lc0-engine.js` from.
 - Any option of the [Emscripten module](https://emscripten.org/docs/api_reference/module.html),
   e.g. `locateFile` to load `lc0-engine.wasm` from elsewhere.
@@ -300,3 +383,11 @@ build. The native engine reads UCI commands from stdin; here,
 processes with the same code path as the native build. Engine output is
 delivered to the `lc0Output()` function of the Emscripten module. The build
 settings are in `meson/wasm32-emscripten`.
+
+The patch `0003-onnx-web-backend.patch` adds the network backend `onnx-web`
+for the faster search described above. It computes nothing itself: a search
+thread writes the positions of a batch into the engine's memory and a short
+request into a block of that memory, then waits there. The worker
+`onnx-worker.mjs`, which shares the memory, evaluates the batch with ONNX
+Runtime Web, writes the results back into the memory and wakes the thread.
+The worker is started by `engine.js`, which also checks that the model loads.

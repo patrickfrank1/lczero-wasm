@@ -47,6 +47,27 @@ async function readUrl_(url) {
   return response.arrayBuffer();
 }
 
+// Command line flags which select the onnx-web backend. Its worker evaluates
+// one batch at a time, so there is nothing for further search threads to do;
+// the search runs on one thread unless the caller says otherwise.
+function onnxArguments(args) {
+  const has = (flag) => args.some((arg) => arg === flag || arg.startsWith(flag + '='));
+  return [
+    ...(has('--backend') ? [] : ['--backend=onnx-web']),
+    ...(has('--threads') ? [] : ['--threads=1']),
+    ...args,
+  ];
+}
+
+// The text in a buffer of the evaluator worker, which ends with zeros.
+function text_(bytes) {
+  let end = 0;
+  while (end < bytes.length && bytes[end] !== 0) end++;
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
+const kOrtCdn = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+
 export class Lc0Engine {
   // Loads the engine and resolves when it is ready to accept commands.
   //
@@ -55,6 +76,23 @@ export class Lc0Engine {
   //                lczero.org. By default none is loaded and the engine uses
   //                the network which is embedded in it.
   //   arguments - engine command line flags, e.g. ['--threads=2']
+  //   onnx - evaluate the network with ONNX Runtime Web in a worker next to
+  //          the engine, which is faster than the engine's own code. The
+  //          engine then uses one search thread and as many threads for
+  //          ONNX Runtime as `threads` says. Keys:
+  //            modelUrl - required. The network as a model in ONNX format,
+  //                       made with "lc0 leela2onnx" from the same network
+  //                       file as `networkUrl`, or from the embedded one.
+  //            threads - threads for ONNX Runtime. Browsers: all but one of
+  //                      the processor's threads, at most 8. Node.js: always
+  //                      1, ONNX Runtime Web has no thread pool there.
+  //            provider - execution provider of ONNX Runtime Web:
+  //                       'wasm' (default) or 'webgpu'
+  //            ortUrl - where to load onnxruntime-web from. Browsers: the
+  //                     package's "wasm" (or "webgpu") bundle from jsDelivr.
+  //                     Node.js: the installed package.
+  //            workerUrl - the worker which runs the model, default:
+  //                        onnx-worker.mjs next to this file
   //   moduleUrl - URL of the engine's lc0-engine.js, default: next to this file
   //   any option of the Emscripten module, see
   //   https://emscripten.org/docs/api_reference/module.html
@@ -63,10 +101,11 @@ export class Lc0Engine {
   // A network loaded with `networkUrl` or loadNetwork() replaces the
   // engine's embedded one.
   static async create(options = {}) {
-    const {networkUrl, arguments: args = [], moduleUrl, ...moduleOptions} = options;
+    const {networkUrl, arguments: args = [], moduleUrl, onnx, ...moduleOptions} = options;
     const engine = new Lc0Engine();
     await engine.load_(moduleUrl ?? new URL('./lc0-engine.js', import.meta.url),
-                       {...moduleOptions, arguments: args});
+                       {...moduleOptions, arguments: onnx ? onnxArguments(args) : args});
+    if (onnx) await engine.configureOnnx_(onnx);
     if (networkUrl) await engine.loadNetwork(networkUrl);
     return engine;
   }
@@ -86,6 +125,55 @@ export class Lc0Engine {
     this.networkUrl = String(url);
   }
 
+  // Starts the worker which evaluates the network with ONNX Runtime Web, see
+  // the `onnx` option of create(). The worker loads the model and then serves
+  // the search threads of the engine through its memory, one request at a
+  // time. It is kept until the engine stops.
+  async configureOnnx_(onnx) {
+    const browser = typeof process === 'undefined' || process.versions?.node === undefined;
+    const provider = onnx.provider || 'wasm';
+    const config = {
+      model: new URL(onnx.modelUrl, this.moduleUrl_).href,
+      provider,
+      threads: browser ? onnx.threads ?? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)) : 1,
+      ort: onnx.ortUrl ?? (browser ? `${kOrtCdn}ort.${provider}.min.mjs` : undefined),
+      worker: new URL(onnx.workerUrl ?? './onnx-worker.mjs', this.moduleUrl_).href,
+    };
+    const module = this.module_;
+    const Worker = browser ? globalThis.Worker : (await import('node:worker_threads')).Worker;
+    const worker = new Worker(new URL(config.worker), browser ? {type: 'module', name: 'lc0-evaluator'} : {});
+    this.evaluator_ = worker;
+    const failed = new Promise((_, reject) => {
+      const onerror = (error) => reject(new Error(error?.message ? error.message : String(error)));
+      if (browser) worker.onerror = onerror;
+      else worker.on('error', onerror);
+    });
+    // The block of the engine's memory through which the search threads make
+    // their requests, and a buffer for the reason if loading fails.
+    const request = module.cwrap('lc0_evaluator_request', 'number', [])();
+    const message = new Uint8Array(new SharedArrayBuffer(1024));
+    const ready = new Int32Array(module.HEAPU8.buffer, request, 8);
+    worker.postMessage({cmd: 'init', memory: module.HEAPU8.buffer, offset: request, message, config});
+    // This thread may not block (Atomics.wait() is for workers only), so
+    // look at the request block every now and then. Loading takes a while.
+    const deadline = Date.now() + 600000;
+    while (Atomics.load(ready, 6) === 0) {
+      if (Date.now() > deadline) {
+        worker.terminate();
+        throw new Error('the evaluator worker did not answer');
+      }
+      await Promise.race([new Promise((resolve) => setTimeout(resolve, 50)), failed]);
+    }
+    if (Atomics.load(ready, 6) !== 1) {
+      worker.terminate();
+      throw new Error(`could not load the ONNX model ${config.model}: ${text_(message)}`);
+    }
+    // From now on the backend may hand batches to the worker.
+    module.cwrap('lc0_set_evaluator_config', 'number', ['string'])(JSON.stringify(config));
+    // A search waits for the worker; make it visible if the worker dies.
+    failed.catch((error) => console.error(`lc0: the ONNX evaluator worker stopped: ${error.message}`));
+  }
+
   // Queues a UCI command line, e.g. 'position startpos' or 'go movetime 1000'.
   // The command "quit" stops the engine, it cannot be used afterwards.
   send(line) {
@@ -103,6 +191,10 @@ export class Lc0Engine {
     this.module_ = await createLc0Module({
       ...moduleOptions,
       lc0Output: (line) => this.onoutput(line),
+      lc0OnExit: () => {
+        this.evaluator_?.terminate();
+        moduleOptions.lc0OnExit?.();
+      },
     });
     // lc0_send_command() takes a string, so call it through cwrap(), which
     // converts between JavaScript strings and WebAssembly memory.

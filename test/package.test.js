@@ -43,7 +43,7 @@ test('the files of the package exist', () => {
     assert.ok(existsSync(rootPath(file)), file);
   }
   for (const needed of ['LICENSE', 'README.md', 'build-info.json', 'index.cjs', 'cli.js', 'lc0.js',
-                        'engine.js', 'lc0-engine.js', 'lc0-engine.wasm']) {
+                        'engine.js', 'lc0-engine.js', 'lc0-engine.wasm', 'onnx-worker.mjs']) {
     assert.ok(pkg.files.includes(needed), `package.json does not list ${needed}`);
   }
 });
@@ -53,7 +53,7 @@ test('the interfaces can load the engine and each other', () => {
   // which gives access to it.
   const loads = {
     'lc0.js': ['./engine.js'],
-    'engine.js': ['./lc0-engine.js'],
+    'engine.js': ['./lc0-engine.js', './onnx-worker.mjs'],
     // index.cjs starts cli.js, which loads engine.js, which loads the wasm.
     'index.cjs': ['cli.js', 'engine.js', 'lc0-engine.js'],
     'cli.js': ['./engine.js', './lc0-engine.js'],

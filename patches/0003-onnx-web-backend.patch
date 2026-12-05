@@ -1,0 +1,330 @@
+From: lczero-wasm contributors
+Subject: [PATCH 3/3] Add the onnx-web backend
+
+A network backend for the WebAssembly build which does not compute
+anything itself: it hands every batch of positions to a JavaScript
+worker running ONNX Runtime Web and waits for the result.
+
+- src/wasm/onnx_backend.cc: the backend "onnx-web". The weights file
+  still selects the network and tells the backend which heads it has;
+  the computation uses a model in ONNX format which lc0 makes from the
+  same weights ("lc0 leela2onnx"). Requests go through a small block
+  of the engine's memory, which the worker shares: a search thread
+  writes the addresses of the batch and of its results there and waits
+  for the worker with Atomics.wait(), which is possible on the pthreads
+  the search runs on. lc0_set_evaluator_config() tells the backend that
+  the embedder started the worker, lc0_evaluator_request() gives the
+  address of the request block.
+- meson.build: build the backend into the emscripten target only.
+
+The worker script and the JavaScript side are part of lczero-wasm
+(onnx-worker.mjs, engine.js). They reach the engine's memory through
+HEAPU8 of the Emscripten module, which meson/wasm32-emscripten exports.
+
+---
+diff --git a/meson.build b/meson.build
+index 733124b..7c5b9eb 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1124,6 +1124,9 @@ if get_option('lc0')
+     # starts the engine's threads by loading its own file, so it is built
+     # under the name it is shipped with (web/lc0-engine.js), because the
+     # name lc0.js is taken by the Worker wrapping it.
++    # The onnx-web backend evaluates the network with ONNX Runtime Web in a
++    # JavaScript worker (see src/wasm/onnx_backend.cc).
++    files += files('src/wasm/onnx_backend.cc')
+     main_file = files('src/wasm/main.cc')
+     lc0_name = 'lc0-engine'
+     # The default network can be embedded in the engine, so that it does not
+diff --git a/src/wasm/onnx_backend.cc b/src/wasm/onnx_backend.cc
+new file mode 100644
+index 0000000..c9a2895
+--- /dev/null
++++ b/src/wasm/onnx_backend.cc
+@@ -0,0 +1,286 @@
++/*
++  This file is part of Leela Chess Zero.
++  Copyright (C) 2026 The LCZero Authors
++
++  Leela Chess Zero is free software: you can redistribute it and/or modify
++  it under the terms of the GNU General Public License as published by
++  the Free Software Foundation, either version 3 of the License, or
++  (at your option) any later version.
++
++  Leela Chess Zero is distributed in the hope that it will be useful,
++  but WITHOUT ANY WARRANTY; without even the implied warranty of
++  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++  GNU General Public License for more details.
++
++  You should have received a copy of the GNU General Public License
++  along with Leela Chess Zero.  If not, see <http://www.gnu.org/licenses/>.
++
++  Additional permission under GNU GPL version 3 section 7
++
++  If you modify this Program, or any covered work, by linking or
++  combining it with NVIDIA Corporation's libraries from the NVIDIA CUDA
++  Toolkit and the NVIDIA cuDNN library (or a modified version of them),
++  containing parts covered by the terms of the respective license
++  agreement, the licensors of this Program grant you additional
++  permission to convey the resulting work.
++*/
++
++// The "onnx-web" backend of the WebAssembly build.
++//
++// The network is evaluated by ONNX Runtime Web, running in a JavaScript
++// worker next to the engine, instead of by the engine's own code. The weights
++// file still selects the network, but only its format is used here (which
++// policy, value and moves-left heads it has); the computation uses a model in
++// ONNX format, which lc0 makes from the same weights with "lc0 leela2onnx".
++// The embedder starts the worker (see onnx-worker.mjs of lczero-wasm) and
++// tells the engine about it with lc0_set_evaluator_config().
++//
++// lc0 calls ComputeBlocking() and reads the results when it returns, while a
++// JavaScript worker answers asynchronously. The calling thread therefore waits
++// for the worker with Atomics.wait(), which is allowed on the worker threads
++// that the WebAssembly build runs on.
++//
++// The requests go through a block of the engine's memory which the worker
++// shares: it reads the positions from there and writes the results back.
++// All search threads use the same worker, one request at a time.
++
++#include <emscripten/em_js.h>
++#include <emscripten/emscripten.h>
++
++#include <mutex>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "neural/factory.h"
++#include "utils/exception.h"
++
++namespace lczero {
++
++namespace {
++
++constexpr int kWidth = 8;
++constexpr int kHeight = 8;
++constexpr int kSquares = kWidth * kHeight;
++// Policy logits, in the order which the search expects (see MoveToNNIndex()).
++constexpr int kPolicyOutputs = 1858;
++// Win, draw, loss probabilities. A network without them has one value here.
++constexpr int kValueOutputs = 3;
++// Estimate of the moves left in the game.
++constexpr int kMlhOutputs = 1;
++constexpr int kOutputsPerSample =
++    kPolicyOutputs + kValueOutputs + kMlhOutputs;
++
++// The request which a search thread hands to the worker, in the engine's
++// memory. The worker waits for a change of the state and reads the rest.
++struct EvaluatorRequest {
++  // 0 = idle, 1 = a request is waiting or being worked on.
++  std::atomic<int> state{0};
++  // 0 = the last request succeeded.
++  std::atomic<int> status{0};
++  // Addresses in the engine's memory: the positions as floats, and where to
++  // write the results.
++  std::atomic<int> input{0};
++  std::atomic<int> batch{0};
++  std::atomic<int> output{0};
++  // Taken by the thread which may submit the next request.
++  std::atomic<int> turn{0};
++  // Set by the worker: 0 = it is loading the model, 1 = it serves requests,
++  // 2 = loading the model failed.
++  std::atomic<int> ready{0};
++};
++
++EvaluatorRequest evaluator_request;
++
++// Set when the embedder configured the worker, see lc0_set_evaluator_config().
++std::mutex config_mutex;
++bool evaluator_configured = false;
++
++}  // namespace
++
++// Hands a batch to the evaluator worker and waits for the results.
++// @control is the address of the request block. Returns 0, or 1 after writing
++// the reason into @output as text.
++//
++// @input and @output are addresses in the engine's memory. The worker reads
++// and writes them through the SharedArrayBuffer which that memory is. The
++// memory may grow while this thread waits, but a growable SharedArrayBuffer
++// stays the same object, so the addresses stay valid.
++EM_JS(int, lc0_evaluate_with_onnx,
++      (int control, int input, int batch, int output), {
++  // Int32Array, as the Atomics functions do not work on Uint32Array. The
++  // engine's memory is below 2 GB, so the addresses fit.
++  const memory = HEAP32;
++  const request = control >>> 2;
++  const fail = (text) => {
++    const bytes = new TextEncoder().encode(String(text).slice(0, 1000));
++    for (let i = 0; i < bytes.length; i++) HEAPU8[output + i] = bytes[i];
++    HEAPU8[output + bytes.length] = 0;
++    return 1;
++  };
++  // Take the turn to submit a request: the worker handles one request at a
++  // time, and the other search threads may be waiting to submit theirs.
++  while (Atomics.compareExchange(memory, request + 5, 0, 1) !== 0) {
++    Atomics.wait(memory, request + 5, 1, 100);
++  }
++  memory[request + 2] = input;
++  memory[request + 3] = batch;
++  memory[request + 4] = output;
++  Atomics.store(memory, request, 1);
++  Atomics.notify(memory, request);
++  // Atomics.wait() would never return if the worker died, so wait in slices
++  // up to a deadline.
++  const deadline = Date.now() + 600000;
++  while (Atomics.load(memory, request) === 1) {
++    if (Date.now() > deadline) {
++      // Keep the turn, so that the worker cannot write to memory which
++      // this call has given up.
++      return fail('the evaluator worker did not answer');
++    }
++    Atomics.wait(memory, request, 1, 250);
++  }
++  Atomics.store(memory, request + 5, 0);
++  Atomics.notify(memory, request + 5);
++  return Atomics.load(memory, request + 1) === 0 ? 0 : 1;
++});
++
++// Tells the backend that the embedder started the evaluator worker, which
++// shares the engine's memory and watches the request block at the address
++// which lc0_evaluator_request() gives.
++extern "C" EMSCRIPTEN_KEEPALIVE int lc0_set_evaluator_config(
++    const char* /*json*/) {
++  std::lock_guard<std::mutex> lock(config_mutex);
++  evaluator_configured = true;
++  return 0;
++}
++
++// The address of the request block in the engine's memory, see
++// lc0_evaluate_with_onnx().
++extern "C" EMSCRIPTEN_KEEPALIVE int lc0_evaluator_request() {
++  return reinterpret_cast<int>(&evaluator_request);
++}
++
++namespace {
++
++class OnnxWebComputation : public NetworkComputation {
++ public:
++  explicit OnnxWebComputation(const NetworkCapabilities& capabilities)
++      : capabilities_(capabilities) {}
++
++  void AddInput(InputPlanes&& input) override {
++    planes_.emplace_back(std::move(input));
++  }
++
++  void ComputeBlocking() override {
++    const int batch = GetBatchSize();
++    if (batch == 0) return;
++    {
++      std::lock_guard<std::mutex> lock(config_mutex);
++      if (!evaluator_configured) {
++        throw Exception(
++            "The onnx-web backend needs an ONNX model and its evaluator "
++            "worker. Set the `onnx` option when creating the engine, see "
++            "README.md.");
++      }
++    }
++    // [sample][plane][row][col]: a square's bit i in an input plane is
++    // row * 8 + col, as in the model's input.
++    input_.assign(batch * kInputPlanes * kSquares, 0.0f);
++    float* in = input_.data();
++    for (const InputPlanes& sample : planes_) {
++      for (const InputPlane& plane : sample) {
++        for (int i = 0; i < kSquares; i++) {
++          *(in++) = (plane.mask & (1ull << i)) != 0 ? plane.value : 0.0f;
++        }
++      }
++    }
++    // Per sample: policy, value, moves left. A failed evaluation writes the
++    // reason into the buffer instead.
++    output_.assign(batch * kOutputsPerSample, 0.0f);
++    const int status = lc0_evaluate_with_onnx(
++        reinterpret_cast<int>(&evaluator_request),
++        reinterpret_cast<int>(input_.data()), batch,
++        reinterpret_cast<int>(output_.data()));
++    if (status != 0) {
++      throw Exception(std::string("ONNX evaluation failed: ") +
++                      reinterpret_cast<const char*>(output_.data()));
++    }
++  }
++
++  int GetBatchSize() const override { return static_cast<int>(planes_.size()); }
++
++  float GetQVal(int sample) const override {
++    const float* value = ValueOf(sample);
++    // The search works with the value "win - loss" and the draw probability.
++    return capabilities_.has_wdl() ? value[0] - value[2] : value[0];
++  }
++
++  float GetDVal(int sample) const override {
++    return capabilities_.has_wdl() ? ValueOf(sample)[1] : 0.0f;
++  }
++
++  float GetMVal(int sample) const override {
++    return output_[sample * kOutputsPerSample + kPolicyOutputs + kValueOutputs];
++  }
++
++  float GetPVal(int sample, int move_id) const override {
++    return output_[sample * kOutputsPerSample + move_id];
++  }
++
++ private:
++  const float* ValueOf(int sample) const {
++    return output_.data() + sample * kOutputsPerSample + kPolicyOutputs;
++  }
++
++  const NetworkCapabilities& capabilities_;
++  std::vector<InputPlanes> planes_;
++  std::vector<float> input_;
++  std::vector<float> output_;
++};
++
++class OnnxWebNetwork : public Network {
++ public:
++  explicit OnnxWebNetwork(const WeightsFile& file) {
++    const auto& format = file.format().network_format();
++    using NF = pblczero::NetworkFormat;
++    // These policy heads give one logit per move, as the model's output does.
++    if (format.policy() != NF::POLICY_CONVOLUTION &&
++        format.policy() != NF::POLICY_ATTENTION) {
++      throw Exception(
++          "The onnx-web backend supports networks with a convolutional or "
++          "attention policy head only.");
++    }
++    capabilities_ = {
++        format.input(),
++        format.value() == NF::VALUE_WDL ? NF::OUTPUT_WDL : NF::OUTPUT_CLASSICAL,
++        format.moves_left()};
++  }
++
++  const NetworkCapabilities& GetCapabilities() const override {
++    return capabilities_;
++  }
++
++  std::unique_ptr<NetworkComputation> NewComputation() override {
++    return std::make_unique<OnnxWebComputation>(capabilities_);
++  }
++
++ private:
++  NetworkCapabilities capabilities_;
++};
++
++}  // namespace
++
++std::unique_ptr<Network> MakeOnnxWebNetwork(
++    const std::optional<WeightsFile>& weights,
++    const OptionsDict& /*options*/) {
++  if (!weights) {
++    throw Exception(
++        "The onnx-web backend needs a network file, which tells it which "
++        "heads the ONNX model has.");
++  }
++  return std::make_unique<OnnxWebNetwork>(*weights);
++}
++
++REGISTER_NETWORK("onnx-web", MakeOnnxWebNetwork, 0)
++
++}  // namespace lczero

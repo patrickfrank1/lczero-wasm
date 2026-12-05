@@ -15,6 +15,12 @@
 //
 // To use another network, append ?network=<url> to the URL of this worker.
 //
+// To have the network evaluated by ONNX Runtime Web, which is faster, append
+// ?onnx=<url> with a model in ONNX format made from the network, e.g.
+// ./lc0.js?onnx=default.onnx. The page then also needs onnx-worker.mjs next to
+// this file, see README.md. ?onnxThreads=<n> sets the threads which ONNX
+// Runtime may use.
+//
 // The engine searches on several threads, which browsers only allow on pages
 // served with cross-origin isolation headers. Without them the worker fails
 // with an error, see README.md.
@@ -59,8 +65,13 @@
                       + '"Cross-Origin-Embedder-Policy: require-corp".');
     }
     const {Lc0Engine} = await import(new URL('./engine.js', self.location.href));
-    const networkUrl = new URLSearchParams(self.location.search).get('network') ?? undefined;
-    engine = await Lc0Engine.create({networkUrl});
+    const params = new URLSearchParams(self.location.search);
+    const networkUrl = params.get('network') ?? undefined;
+    const onnxUrl = params.get('onnx');
+    engine = await Lc0Engine.create({
+      networkUrl,
+      onnx: onnxUrl ? {modelUrl: onnxUrl, threads: +(params.get('onnxThreads') || 0) || undefined} : undefined,
+    });
     engine.onoutput = (line) => postMessage(line);
     for (const command of pending) engine.send(command);
     pending.length = 0;
